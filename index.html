@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Кошачий пинтерест</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@700&family=DM+Sans:wght@400;500&display=swap" rel="stylesheet" />
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg:       #2196f3;
+      --surface:  #1e88e5;
+      --accent:   #C44E22;
+      --text:     #3D1A08;
+      --muted:    #8C4A2F;
+      --white:    #fff;
+    }
+
+    body {
+      font-family: 'DM Sans', sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+    }
+
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 100;
+      background: var(--bg);
+      border-bottom: 1px solid var(--surface);
+      padding: 0px 20px 0px 20px;
+      text-align: start;
+    }
+
+    .tabs {
+      display: inline-flex;
+      background: var(--bg);
+    }
+    .tab {
+      padding: 22px 32px;
+      border: none;
+      background: transparent;
+      cursor: pointer;
+      font-family: 'DM Sans', sans-serif;
+      font-size: 14px;
+      font-weight: 500;
+      color: var(--white);
+      transition: background 0.2s, color 0.2s, box-shadow 0.2s;
+      white-space: nowrap;
+    }
+    .tab:hover { background: var(--surface); }
+    .tab.active { background: var(--surface); }
+
+    .grid {
+      columns: 4 200px;
+      gap: 14px;
+      padding: 20px 16px;
+    }
+
+    .card {
+      break-inside: avoid;
+      margin-bottom: 14px;
+      position: relative;
+      border-radius: 16px;
+      overflow: hidden;
+      background: var(--surface);
+      animation: fadeUp 0.4s ease both;
+    }
+    @keyframes fadeUp {
+      from { opacity: 0; transform: translateY(12px); }
+      to   { opacity: 1; transform: translateY(0); }
+    }
+
+    .card img {
+      width: 100%;
+      display: block;
+      border-radius: 16px;
+      transition: transform 0.3s ease;
+    }
+    .card:hover img { transform: scale(1.04); }
+
+    .card-overlay {
+      position: absolute; inset: 0;
+      border-radius: 16px;
+      background: linear-gradient(to top, rgba(61,26,8,0.4) 0%, transparent 55%);
+      opacity: 0;
+      transition: opacity 0.25s;
+      pointer-events: none;
+    }
+    .card:hover .card-overlay { opacity: 1; }
+
+    .heart {
+      position: absolute;
+      bottom: 10px; right: 10px;
+      width: 36px; height: 36px;
+      border-radius: 6px;
+      border: 2px solid transparent;
+      background: white;
+      cursor: pointer;
+      display: flex; align-items: center; justify-content: center;
+      opacity: 0;
+      transition: opacity 0.2s, border-color 0.15s;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.15);
+    }
+    .card:hover .heart { opacity: 1; }
+    .heart .icon-fill    { display: none; }
+    .heart .icon-outline { display: block; }
+    .heart:hover .icon-fill    { display: block; }
+    .heart:hover .icon-outline { display: none; }
+    .heart.liked {
+      opacity: 1;
+    }
+    .heart.liked .icon-fill    { display: block; }
+    .heart.liked .icon-outline { display: none; }
+
+    .empty {
+      text-align: center;
+      padding: 90px 20px;
+      color: var(--white);
+    }
+    .empty-icon  { font-size: 54px; margin-bottom: 18px; }
+    .empty-title { font-size: 20px; font-weight: 500; color: var(--white); }
+    .empty-sub   { font-size: 14px; margin-top: 8px; opacity: 0.75; }
+
+    #sentinel { height: 1px; }
+    #loader {
+      height: 72px;
+      display: none;
+      align-items: center; justify-content: center;
+      gap: 10px;
+      color: var(--white);
+      font-size: 14px;
+    }
+    #loader.visible { display: flex; }
+    .spinner {
+      width: 20px; height: 20px;
+      border: 2px solid rgba(255,255,255,0.3);
+      border-top-color: white;
+      border-radius: 50%;
+      animation: spin 0.7s linear infinite;
+      flex-shrink: 0;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+  </style>
+</head>
+<body>
+
+<header>
+  <nav class="tabs">
+    <button class="tab active" data-tab="all">Все котики</button>
+    <button class="tab" data-tab="fav">Любимые</button>
+  </nav>
+</header>
+
+<main>
+  <div class="grid" id="grid"></div>
+  <div id="empty" class="empty" style="display:none">
+    <div class="empty-icon">🐾</div>
+    <p class="empty-title">Нет любимых котиков</p>
+    <p class="empty-sub">Наведите на фото и нажмите на сердечко, чтобы добавить</p>
+  </div>
+  <div id="loader">
+    <div class="spinner"></div>
+    Загружаем котиков…
+  </div>
+  <div id="sentinel"></div>
+</main>
+
+<script>
+  const API         = 'https://api.thecatapi.com/v1/images/search';
+  const STORAGE_KEY = 'cat_favorites';
+
+  let allCats   = [];
+  let favIds    = new Set(loadFavs());
+  let activeTab = 'all';
+  let loading   = false;
+
+  function loadFavs() {
+    try { return JSON.parse(localStorage.getItem(STORAGE_KEY)) || []; }
+    catch { return []; }
+  }
+  function saveFavs() {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify([...favIds]));
+  }
+
+  const gridEl     = document.getElementById('grid');
+  const emptyEl    = document.getElementById('empty');
+  const loaderEl   = document.getElementById('loader');
+  const sentinelEl = document.getElementById('sentinel');
+  const tabs       = document.querySelectorAll('.tab');
+  const favTab     = document.querySelector('[data-tab="fav"]');
+
+  const SVG_OUTLINE = `<svg class="icon-outline" width="20" height="20" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <path d="M12 21C12 21 2.5 15 2.5 8.5C2.5 5.46 4.96 3 8 3C9.86 3 11.5 3.93 12.5 5.33C13.5 3.93 15.14 3 17 3C20.04 3 22.5 5.46 22.5 8.5C22.5 15 12 21 12 21Z"
+      stroke="#E03B2B" stroke-width="2" stroke-linejoin="round"/>
+  </svg>`;
+
+  const SVG_FILL = `<svg class="icon-fill" width="20" height="20" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <path d="M12 21C12 21 2.5 15 2.5 8.5C2.5 5.46 4.96 3 8 3C9.86 3 11.5 3.93 12.5 5.33C13.5 3.93 15.14 3 17 3C20.04 3 22.5 5.46 22.5 8.5C22.5 15 12 21 12 21Z"
+      fill="#E03B2B" stroke="#E03B2B" stroke-width="2" stroke-linejoin="round"/>
+  </svg>`;
+
+  tabs.forEach(btn => {
+    btn.addEventListener('click', () => {
+      activeTab = btn.dataset.tab;
+      tabs.forEach(t => t.classList.remove('active'));
+      btn.classList.add('active');
+      render();
+    });
+  });
+
+  async function fetchMore() {
+    if (loading) return;
+    loading = true;
+    loaderEl.classList.add('visible');
+    try {
+      const res  = await fetch(`${API}?limit=20&mime_types=jpg,png`);
+      const data = await res.json();
+      const existingIds = new Set(allCats.map(c => c.id));
+      const fresh = data.filter(c => !existingIds.has(c.id));
+      allCats.push(...fresh);
+      if (activeTab === 'all') appendCards(fresh);
+    } catch(e) {
+      console.error('Ошибка загрузки:', e);
+    }
+    loading = false;
+    loaderEl.classList.remove('visible');
+  }
+
+  function render() {
+    gridEl.innerHTML = '';
+    if (activeTab === 'all') {
+      emptyEl.style.display = 'none';
+      sentinelEl.style.display = '';
+      loaderEl.style.display = '';
+      appendCards(allCats);
+    } else {
+      sentinelEl.style.display = 'none';
+      loaderEl.style.display = 'none';
+      const favCats = allCats.filter(c => favIds.has(c.id));
+      emptyEl.style.display = favCats.length === 0 ? 'block' : 'none';
+      if (favCats.length > 0) appendCards(favCats);
+    }
+  }
+
+  function appendCards(cats) {
+    cats.forEach((cat, i) => {
+      const card = document.createElement('div');
+      card.className = 'card';
+      card.style.animationDelay = (i % 20 * 40) + 'ms';
+
+      const img = document.createElement('img');
+      img.src     = cat.url;
+      img.alt     = 'Котик';
+      img.loading = 'lazy';
+
+      const overlay = document.createElement('div');
+      overlay.className = 'card-overlay';
+
+      const btn = document.createElement('button');
+      btn.className = 'heart' + (favIds.has(cat.id) ? ' liked' : '');
+      btn.title     = favIds.has(cat.id) ? 'Убрать из любимых' : 'В любимые';
+      btn.innerHTML = SVG_OUTLINE + SVG_FILL;
+
+      btn.addEventListener('click', () => {
+        if (favIds.has(cat.id)) {
+          favIds.delete(cat.id);
+          btn.classList.remove('liked');
+          btn.title = 'В любимые';
+          if (activeTab === 'fav') {
+            card.style.transition = 'opacity 0.3s';
+            card.style.opacity = '0';
+            setTimeout(() => { card.remove(); checkEmpty(); }, 300);
+          }
+        } else {
+          favIds.add(cat.id);
+          btn.classList.add('liked');
+          btn.title = 'Убрать из любимых';
+        }
+        saveFavs();
+      });
+
+      card.appendChild(img);
+      card.appendChild(overlay);
+      card.appendChild(btn);
+      gridEl.appendChild(card);
+    });
+  }
+
+  function checkEmpty() {
+    if (activeTab === 'fav' && gridEl.children.length === 0) {
+      emptyEl.style.display = 'block';
+    }
+  }
+
+  const observer = new IntersectionObserver(
+    ([entry]) => {
+      if (entry.isIntersecting && activeTab === 'all') fetchMore();
+    },
+    { threshold: 0.1 }
+  );
+  observer.observe(sentinelEl);
+
+  fetchMore();
+</script>
+</body>
+</html>
