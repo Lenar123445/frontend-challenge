@@ -1,336 +1,872 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="ru">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Кошачий пинтерест</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@700&family=DM+Sans:wght@400;500&display=swap" rel="stylesheet" />
-  <style>
-    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
-
-    :root {
-      --bg:       #2196f3;
-      --surface:  #1e88e5;
-      --accent:   #C44E22;
-      --text:     #3D1A08;
-      --muted:    #8C4A2F;
-      --white:    #fff;
-    }
-
-    body {
-      font-family: 'DM Sans', sans-serif;
-      background: var(--white);
-      color: var(--text);
-      min-height: 100vh;
-    }
-
-    header {
-      position: sticky;
-      top: 0;
-      z-index: 100;
-      background: var(--bg);
-      border-bottom: 1px solid var(--surface);
-      padding: 0px 20px 0px 20px;
-      text-align: start;
-    }
-
-    .tabs {
-      display: inline-flex;
-      background: var(--bg);
-    }
-    .tab {
-      padding: 22px 32px;
-      border: none;
-      background: transparent;
-      cursor: pointer;
-      font-family: 'DM Sans', sans-serif;
-      font-size: 14px;
-      font-weight: 500;
-      color: var(--white);
-      transition: background 0.2s, color 0.2s, box-shadow 0.2s;
-      white-space: nowrap;
-    }
-    .tab:hover { background: var(--surface); }
-    .tab.active { background: var(--surface); }
-
-    .grid {
-      columns: 4 200px;
-      gap: 14px;
-      padding: 20px 16px;
-    }
-
-    .card {
-      break-inside: avoid;
-      margin-bottom: 14px;
-      position: relative;
-      border-radius: 16px;
-      overflow: hidden;
-      background: var(--surface);
-      animation: fadeUp 0.4s ease both;
-    }
-    @keyframes fadeUp {
-      from { opacity: 0; transform: translateY(12px); }
-      to   { opacity: 1; transform: translateY(0); }
-    }
-
-    .card img {
-      width: 100%;
-      display: block;
-      border-radius: 16px;
-      transition: transform 0.3s ease;
-    }
-    .card:hover img { transform: scale(1.04); }
-
-    .card-overlay {
-      position: absolute; inset: 0;
-      border-radius: 16px;
-      background: linear-gradient(to top, rgba(61,26,8,0.4) 0%, transparent 55%);
-      opacity: 0;
-      transition: opacity 0.25s;
-      pointer-events: none;
-    }
-    .card:hover .card-overlay { opacity: 1; }
-
-    .heart {
-      position: absolute;
-      bottom: 10px; right: 10px;
-      width: 36px; height: 36px;
-      border-radius: 6px;
-      border: 2px solid transparent;
-      background: white;
-      cursor: pointer;
-      display: flex; align-items: center; justify-content: center;
-      opacity: 0;
-      transition: opacity 0.2s, border-color 0.15s;
-      box-shadow: 0 2px 6px rgba(0,0,0,0.15);
-    }
-    .card:hover .heart { opacity: 1; }
-    .heart .icon-fill    { display: none; }
-    .heart .icon-outline { display: block; }
-    .heart:hover .icon-fill    { display: block; }
-    .heart:hover .icon-outline { display: none; }
-    .heart.liked {
-      opacity: 1;
-    }
-    .heart.liked .icon-fill    { display: block; }
-    .heart.liked .icon-outline { display: none; }
-
-    .empty {
-      text-align: center;
-      padding: 90px 20px;
-      color: var(--white);
-    }
-    .empty-icon  { font-size: 54px; margin-bottom: 18px; }
-    .empty-title { font-size: 20px; font-weight: 500; color: var(--white); }
-    .empty-sub   { font-size: 14px; margin-top: 8px; opacity: 0.75; }
-
-    #sentinel { height: 1px; }
-    #loader {
-      height: 72px;
-      display: none;
-      align-items: center; justify-content: center;
-      gap: 10px;
-      color: var(--white);
-      font-size: 14px;
-    }
-    #loader.visible { display: flex; }
-    .spinner {
-      width: 20px; height: 20px;
-      border: 2px solid rgba(255,255,255,0.3);
-      border-top-color: white;
-      border-radius: 50%;
-      animation: spin 0.7s linear infinite;
-      flex-shrink: 0;
-    }
-    @keyframes spin { to { transform: rotate(360deg); } }
-  </style>
-</head>
-<body>
-
-<header>
-  <nav class="tabs">
-    <button class="tab active" data-tab="all">Все котики</button>
-    <button class="tab" data-tab="fav">Любимые</button>
-  </nav>
-</header>
-
-<main>
-  <div class="grid" id="grid"></div>
-  <div id="empty" class="empty" style="display:none">
-    <div class="empty-icon">🐾</div>
-    <p class="empty-title">Нет любимых котиков</p>
-    <p class="empty-sub">Наведите на фото и нажмите на сердечко, чтобы добавить</p>
-  </div>
-  <div id="loader">
-    <div class="spinner"></div>
-    Загружаем котиков…
-  </div>
-  <button hidden id="retry" type="button">Не удалось загрузить фотографии. Повторить</button>
-  <div id="sentinel"></div>
-</main>
-
-<script>
-  const API         = 'https://api.thecatapi.com/v1/images/search';
-  const STORAGE_KEY = 'cat_favorites';
-
-  let allCats   = [];
-  const favorites = new Map(loadFavs().map(item =>
-    typeof item === 'string' ? [item, null] : [item.id, item]
-  ));
-  let activeTab = 'all';
-  let loading   = false;
-
-  function loadFavs() {
-    try {
-      const items = JSON.parse(localStorage.getItem(STORAGE_KEY));
-      return Array.isArray(items) ? items.filter(v => typeof v === 'string' || (v?.id && v.url)) : [];
-    }
-    catch { return []; }
-  }
-  function saveFavs() {
-    try {
-      const data = [...favorites].map(([id, cat]) => cat || id);
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
-    } catch (error) {
-      console.warn('Не удалось сохранить избранное', error);
-    }
-  }
-
-  const gridEl     = document.getElementById('grid');
-  const emptyEl    = document.getElementById('empty');
-  const loaderEl   = document.getElementById('loader');
-  const sentinelEl = document.getElementById('sentinel');
-  const tabs       = document.querySelectorAll('.tab');
-  const favTab     = document.querySelector('[data-tab="fav"]');
-
-  const SVG_OUTLINE = `<svg class="icon-outline" width="20" height="20" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-    <path d="M12 21C12 21 2.5 15 2.5 8.5C2.5 5.46 4.96 3 8 3C9.86 3 11.5 3.93 12.5 5.33C13.5 3.93 15.14 3 17 3C20.04 3 22.5 5.46 22.5 8.5C22.5 15 12 21 12 21Z"
-      stroke="#E03B2B" stroke-width="2" stroke-linejoin="round"/>
-  </svg>`;
-
-  const SVG_FILL = `<svg class="icon-fill" width="20" height="20" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-    <path d="M12 21C12 21 2.5 15 2.5 8.5C2.5 5.46 4.96 3 8 3C9.86 3 11.5 3.93 12.5 5.33C13.5 3.93 15.14 3 17 3C20.04 3 22.5 5.46 22.5 8.5C22.5 15 12 21 12 21Z"
-      fill="#E03B2B" stroke="#E03B2B" stroke-width="2" stroke-linejoin="round"/>
-  </svg>`;
-
-  tabs.forEach(btn => {
-    btn.addEventListener('click', () => {
-      activeTab = btn.dataset.tab;
-      tabs.forEach(t => t.classList.remove('active'));
-      btn.classList.add('active');
-      render();
-    });
-  });
-
-  const retry = document.getElementById('retry');
-  retry.addEventListener('click', fetchMore);
-  let failed = false;
-
-  async function fetchMore() {
-    if (loading) return;
-    loading = true;
-    failed = false;
-    retry.hidden = true;
-    loaderEl.classList.add('visible');
-    try {
-      const res  = await fetch(`${API}?limit=20&mime_types=jpg,png`);
-      if (!res.ok) throw new Error('HTTP ' + res.status);
-      const data = await res.json();
-      for (const cat of data) {
-        if (favorites.get(cat.id) === null) favorites.set(cat.id, { id: cat.id, url: cat.url });
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Мурр — кошачий Pinterest</title>
+    <meta name="theme-color" content="#fcfaf6" />
+    <style>
+      * {
+        box-sizing: border-box;
       }
-      const existingIds = new Set(allCats.map(c => c.id));
-      const fresh = data.filter(c => !existingIds.has(c.id));
-      allCats.push(...fresh);
-      if (activeTab === 'all') appendCards(fresh);
-    } catch(e) {
-      failed = true;
-      retry.hidden = activeTab !== 'all';
-      console.error('Ошибка загрузки:', e);
-    }
-    loading = false;
-    loaderEl.classList.remove('visible');
-  }
-
-  function render() {
-    retry.hidden = !failed || activeTab !== 'all';
-    gridEl.innerHTML = '';
-    if (activeTab === 'all') {
-      emptyEl.style.display = 'none';
-      sentinelEl.style.display = '';
-      loaderEl.style.display = '';
-      appendCards(allCats);
-    } else {
-      sentinelEl.style.display = 'none';
-      loaderEl.style.display = 'none';
-      const favCats = [...favorites.values()].filter(Boolean);
-      emptyEl.style.display = favCats.length === 0 ? 'block' : 'none';
-      if (favCats.length > 0) appendCards(favCats);
-    }
-  }
-
-  function appendCards(cats) {
-    cats.forEach((cat, i) => {
-      const card = document.createElement('div');
-      card.className = 'card';
-      card.style.animationDelay = (i % 20 * 40) + 'ms';
-
-      const img = document.createElement('img');
-      img.src     = cat.url;
-      img.alt     = 'Котик';
-      img.loading = 'lazy';
-
-      const overlay = document.createElement('div');
-      overlay.className = 'card-overlay';
-
-      const btn = document.createElement('button');
-      btn.className = 'heart' + (favorites.has(cat.id) ? ' liked' : '');
-      btn.title     = favorites.has(cat.id) ? 'Убрать из любимых' : 'В любимые';
-      btn.setAttribute('aria-label', btn.title);
-      btn.innerHTML = SVG_OUTLINE + SVG_FILL;
-
-      btn.addEventListener('click', () => {
-        if (favorites.has(cat.id)) {
-          favorites.delete(cat.id);
-          btn.classList.remove('liked');
-          btn.title = 'В любимые';
-          if (activeTab === 'fav') {
-            card.style.transition = 'opacity 0.3s';
-            card.style.opacity = '0';
-            setTimeout(() => { card.remove(); checkEmpty(); }, 300);
+      :root {
+        --accent: #ee542b;
+        --paper: #fcfaf6;
+        --ink: #23221f;
+        --space: clamp(14px, 3vw, 60px);
+      }
+      body {
+        margin: 0;
+        color: var(--ink);
+        background: var(--paper);
+        font:
+          15px Arial,
+          sans-serif;
+      }
+      button,
+      a {
+        font: inherit;
+        color: inherit;
+        cursor: pointer;
+        -webkit-tap-highlight-color: transparent;
+      }
+      button {
+        border: none;
+        background: none;
+        padding: 0;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+      }
+      button:focus-visible,
+      a:focus-visible {
+        outline: 3px solid #ff7335;
+        outline-offset: 3px;
+      }
+      svg {
+        display: block;
+        width: 21px;
+        height: 21px;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.9;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+        flex: none;
+      }
+      header {
+        background: var(--paper);
+        position: sticky;
+        top: 0;
+        z-index: 2;
+        border-bottom: 1px solid #e8e4de;
+      }
+      .bar,
+      main {
+        max-width: 1980px;
+        margin: auto;
+        padding-inline: var(--space);
+      }
+      .bar {
+        display: grid;
+        grid-template-columns: 1fr auto 1fr;
+        align-items: center;
+        height: 82px;
+      }
+      .logo {
+        display: flex;
+        align-items: center;
+        text-decoration: none;
+        gap: 10px;
+        width: max-content;
+        font:
+          bold italic 38px Georgia,
+          serif;
+        letter-spacing: -2.3px;
+      }
+      .logo svg {
+        width: 53px;
+        height: 52px;
+        transform: rotate(-7deg);
+      }
+      .logo span::after {
+        content: ".";
+        color: var(--accent);
+      }
+      nav,
+      .tools {
+        display: flex;
+        align-items: center;
+      }
+      nav {
+        height: 100%;
+        gap: 34px;
+      }
+      nav button {
+        font-weight: 600;
+        letter-spacing: -0.3px;
+        height: 100%;
+        position: relative;
+        color: #736f69;
+        white-space: nowrap;
+      }
+      nav button[aria-pressed="true"],
+      nav button:hover {
+        color: var(--ink);
+      }
+      nav button[aria-pressed="true"]:after {
+        content: "";
+        position: absolute;
+        bottom: -1px;
+        height: 3px;
+        background: var(--accent);
+        border-radius: 1px;
+        left: 0;
+        right: 0;
+      }
+      nav svg {
+        width: 18px;
+      }
+      #count {
+        font-size: 12px;
+        border-radius: 20px;
+        min-width: 21px;
+        background: #ebe8e2;
+        line-height: 21px;
+        padding-inline: 5px;
+      }
+      #count.full {
+        background: #ffdfd3;
+        color: #af3211;
+      }
+      .tools {
+        justify-self: end;
+        gap: 8px;
+      }
+      .tools button,
+      .close,
+      .step,
+      .save {
+        width: 42px;
+        height: 42px;
+        border-radius: 50%;
+      }
+      .tools button:hover,
+      .close:hover,
+      .step:hover,
+      .save:hover {
+        background: #ede9e2;
+      }
+      .tools button:disabled {
+        opacity: 0.35;
+        cursor: default;
+      }
+      .tools .divider {
+        height: 20px;
+        width: 1px;
+        background: #dbd6cd;
+        margin: 0 6px;
+      }
+      #mix {
+        width: auto;
+        border-radius: 22px;
+        padding: 0 10px;
+        font-size: 14px;
+        font-weight: 600;
+      }
+      #grid {
+        --columns: 5;
+        --gap: 16px;
+        position: relative;
+        margin: 24px 0;
+      }
+      #grid.large {
+        --columns: 3;
+      }
+      .card {
+        position: absolute;
+        background: #eeeae3;
+        border-radius: 14px;
+        overflow: hidden;
+      }
+      .photo,
+      .photo img {
+        display: block;
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+      }
+      .photo {
+        cursor: zoom-in;
+      }
+      .photo:focus-visible {
+        outline-offset: -4px;
+      }
+      .photo img {
+        transition: transform 0.35s ease;
+      }
+      .heart {
+        position: absolute;
+        right: 10px;
+        bottom: 10px;
+        width: 38px;
+        height: 38px;
+        color: white;
+        background: #18110e55;
+        border-radius: 50%;
+        transition: background 0.16s;
+      }
+      .heart svg,
+      .save svg {
+        width: 21px;
+        height: 21px;
+      }
+      .heart[aria-pressed="true"],
+      .save[aria-pressed="true"] {
+        color: #e43931;
+        background: white;
+      }
+      [aria-pressed="true"].heart svg,
+      [aria-pressed="true"].save svg {
+        fill: currentColor;
+      }
+      @media (hover: hover) {
+        .card .heart[aria-pressed="false"] {
+          opacity: 0;
+        }
+        .card:hover .heart[aria-pressed="false"],
+        .card:focus-within .heart[aria-pressed="false"] {
+          opacity: 1;
+        }
+        .heart:hover {
+          background: #ffffff;
+          color: #e43931;
+        }
+        .photo:hover img {
+          transform: scale(1.025);
+        }
+      }
+      #empty,
+      #more {
+        text-align: center;
+        padding: 30px 0;
+        color: #706b64;
+      }
+      #empty {
+        padding: 12vh 0;
+      }
+      #empty h1 {
+        font:
+          bold 30px Georgia,
+          serif;
+        letter-spacing: -1px;
+        color: var(--ink);
+        margin: 20px 0 10px;
+      }
+      #empty svg {
+        margin: auto;
+        width: 86px;
+        height: 80px;
+      }
+      #empty p {
+        line-height: 1.5;
+        margin: 0 auto 24px;
+        max-width: 310px;
+      }
+      #empty button,
+      #retry {
+        background: var(--ink);
+        border-radius: 24px;
+        color: white;
+        padding: 13px 22px;
+      }
+      #more {
+        min-height: 90px;
+      }
+      #retry {
+        margin: 10px auto;
+      }
+      #warning {
+        text-align: center;
+        color: #aa421a;
+      }
+      dialog {
+        background: transparent;
+        border: 0;
+        padding: 0;
+        overflow: visible;
+        max-width: 95vw;
+        max-height: 96dvh;
+      }
+      dialog::backdrop {
+        background: #171411dc;
+      }
+      dialog img {
+        max-height: 80dvh;
+        max-width: 90vw;
+        display: block;
+        margin: auto;
+        border-radius: 12px;
+        object-fit: contain;
+      }
+      dialog .controls {
+        display: flex;
+        margin: 14px auto 0;
+        background: var(--paper);
+        border-radius: 32px;
+        align-items: center;
+        justify-content: center;
+        width: max-content;
+        padding: 4px;
+        gap: 6px;
+      }
+      #position {
+        min-width: 64px;
+        text-align: center;
+        font-size: 14px;
+      }
+      body:has(dialog[open]) {
+        overflow: hidden;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      @media (max-width: 1400px) {
+        #grid {
+          --columns: 4;
+        }
+      }
+      @media (max-width: 980px) {
+        #grid {
+          --columns: 3;
+          --gap: 12px;
+        }
+        #grid.large {
+          --columns: 2;
+        }
+        #mix span {
+          display: none;
+        }
+        .tools {
+          gap: 0;
+        }
+        nav {
+          gap: 22px;
+        }
+      }
+      @media (max-width: 690px) {
+        .bar {
+          height: auto;
+          grid-template-columns: 1fr auto;
+          grid-template-rows: 62px 45px;
+        }
+        .logo {
+          font-size: 31px;
+          gap: 6px;
+        }
+        .logo svg {
+          width: 42px;
+          height: 44px;
+        }
+        nav {
+          grid-area: 2/1/3/3;
+          justify-content: center;
+          gap: 32px;
+        }
+        nav button {
+          font-size: 14px;
+        }
+        #grid {
+          --columns: 2;
+          --gap: 9px;
+          margin: 14px 0;
+        }
+        #grid.large {
+          --columns: 1;
+        }
+        .card {
+          border-radius: 10px;
+        }
+        .heart {
+          right: 6px;
+          bottom: 6px;
+          width: 34px;
+          height: 34px;
+        }
+        .heart svg {
+          width: 19px;
+          height: 19px;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .photo img {
+          transition: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <svg style="display: none" aria-hidden="true">
+      <symbol id="cat" viewBox="0 0 58 54">
+        <path
+          fill="#ff8650"
+          stroke-width="2.4"
+          d="M7 25 6 6Q6 2 10 5L22 14Q29 12 36 14L49 4Q52 2 52 6L51 25C61 55-2 55 7 25Z"
+        />
+        <path
+          d="M24 14l1 6m5-7v6m6-4-1 5M3 32l9 1M2 39l10-2m34-4 9-2m-9 6 10 2"
+        />
+        <g fill="#23221f" stroke="none">
+          <ellipse cx="20" cy="28" rx="2.1" ry="3.1" />
+          <ellipse cx="38" cy="28" rx="2.1" ry="3.1" />
+          <path d="M25 32q4-2 8 0l-4 4Z" />
+        </g>
+        <path d="M23 36q3 4 6-1 3 5 6 1" />
+      </symbol>
+      <symbol id="love" viewBox="0 0 24 24">
+        <path
+          d="M12 21C9 18 2 14 2 8.5a5.5 5.5 0 0 1 10-3.1 5.5 5.5 0 0 1 10 3.1C22 14 15 18 12 21Z"
+        />
+      </symbol>
+    </svg>
+    <header>
+      <div class="bar">
+        <a class="logo" href="#" aria-label="Мурр, к началу ленты"
+          ><svg aria-hidden="true"><use href="#cat" /></svg><span>Мурр</span></a
+        >
+        <nav aria-label="Фотографии">
+          <button id="all" aria-pressed="true">Все котики</button>
+          <button id="fav" aria-pressed="false">
+            <svg aria-hidden="true"><use href="#love" /></svg>Любимые
+            <span id="count">0</span>
+          </button>
+        </nav>
+        <div class="tools">
+          <button
+            id="mix"
+            aria-label="Перемешать фотографии"
+            title="Перемешать"
+          >
+            <svg viewBox="0 0 24 24">
+              <path
+                d="M3 6h2q3 0 5 3m4 6q2 3 5 3h2m-3-3 3 3-3 3M3 18h2c7 0 7-12 14-12h2m-3-3 3 3-3 3"
+              /></svg
+            ><span>Перемешать</span>
+          </button>
+          <span class="divider"></span>
+          <button
+            id="scale"
+            aria-label="Крупные фотографии"
+            aria-pressed="false"
+            title="Увеличить фотографии"
+          >
+            <svg viewBox="0 0 24 24">
+              <path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z" />
+            </svg>
+          </button>
+        </div>
+      </div>
+    </header>
+    <main>
+      <p role="status" id="warning" hidden>
+        Не удалось сохранить изменения. Они останутся до перезагрузки.
+      </p>
+      <div id="grid"></div>
+      <section id="empty" hidden>
+        <svg aria-hidden="true"><use href="#cat" /></svg>
+        <h1>Здесь пока пусто</h1>
+        <p>Нажми на сердечко у фотографии, чтобы сохранить её здесь.</p>
+        <button>К котикам</button>
+      </section>
+      <div id="more">
+        <div id="status" role="status"></div>
+        <button hidden id="retry">Повторить загрузку</button>
+      </div>
+    </main>
+    <dialog aria-label="Просмотр фотографии">
+      <img alt="Кот крупным планом" />
+      <div class="controls">
+        <button class="step" id="prev" aria-label="Предыдущая фотография">
+          <svg viewBox="0 0 24 24"><path d="m15 5-7 7 7 7" /></svg>
+        </button>
+        <span id="position"></span>
+        <button class="step" id="next" aria-label="Следующая фотография">
+          <svg viewBox="0 0 24 24"><path d="m9 5 7 7-7 7" /></svg>
+        </button>
+        <button class="save">
+          <svg aria-hidden="true"><use href="#love" /></svg>
+        </button>
+        <button class="close" aria-label="Закрыть">
+          <svg viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6" /></svg>
+        </button>
+      </div>
+    </dialog>
+    <script>
+      const starters = [
+        {
+          id: "ag9",
+          url: "https://cdn2.thecatapi.com/images/ag9.jpg",
+          width: 469,
+          height: 640,
+        },
+        {
+          id: "6tk",
+          url: "https://cdn2.thecatapi.com/images/6tk.jpg",
+          width: 640,
+          height: 426,
+        },
+        {
+          id: "pc",
+          url: "https://cdn2.thecatapi.com/images/pc.jpg",
+          width: 500,
+          height: 747,
+        },
+        {
+          id: "7ku",
+          url: "https://cdn2.thecatapi.com/images/7ku.jpg",
+          width: 500,
+          height: 332,
+        },
+        {
+          id: "o81wWm6-Z",
+          url: "https://cdn2.thecatapi.com/images/o81wWm6-Z.jpg",
+          width: 3006,
+          height: 2442,
+        },
+        {
+          id: "86jwAC0vv",
+          url: "https://cdn2.thecatapi.com/images/86jwAC0vv.jpg",
+          width: 1384,
+          height: 1022,
+        },
+        {
+          id: "7ne",
+          url: "https://cdn2.thecatapi.com/images/7ne.jpg",
+          width: 331,
+          height: 500,
+        },
+        {
+          id: "af5",
+          url: "https://cdn2.thecatapi.com/images/af5.jpg",
+          width: 640,
+          height: 480,
+        },
+        {
+          id: "MTcxNzk5Ng",
+          url: "https://cdn2.thecatapi.com/images/MTcxNzk5Ng.jpg",
+          width: 640,
+          height: 468,
+        },
+        {
+          id: "boj",
+          url: "https://cdn2.thecatapi.com/images/boj.jpg",
+          width: 612,
+          height: 612,
+        },
+        {
+          id: "dVujvBqnu",
+          url: "https://cdn2.thecatapi.com/images/dVujvBqnu.jpg",
+          width: 1024,
+          height: 999,
+        },
+        {
+          id: "9sq",
+          url: "https://cdn2.thecatapi.com/images/9sq.jpg",
+          width: 344,
+          height: 480,
+        },
+        {
+          id: "28d",
+          url: "https://cdn2.thecatapi.com/images/28d.jpg",
+          width: 500,
+          height: 338,
+        },
+        {
+          id: "dni",
+          url: "https://cdn2.thecatapi.com/images/dni.jpg",
+          width: 652,
+          height: 834,
+        },
+        {
+          id: "b06",
+          url: "https://cdn2.thecatapi.com/images/b06.jpg",
+          width: 500,
+          height: 376,
+        },
+        {
+          id: "10s",
+          url: "https://cdn2.thecatapi.com/images/10s.jpg",
+          width: 500,
+          height: 815,
+        },
+        {
+          id: "asv",
+          url: "https://cdn2.thecatapi.com/images/asv.jpg",
+          width: 612,
+          height: 612,
+        },
+        {
+          id: "MTc3OTA4Mw",
+          url: "https://cdn2.thecatapi.com/images/MTc3OTA4Mw.jpg",
+          width: 640,
+          height: 458,
+        },
+      ];
+      const $ = (s) => document.querySelector(s);
+      const grid = $("#grid"),
+        dialog = $("dialog"),
+        large = $("dialog img");
+      const storage = "cat_favorites";
+      const usable = (c) =>
+        c &&
+        typeof c.id === "string" &&
+        /^https:\/\/cdn2?\.thecatapi\.com\/images\//.test(c.url);
+      function read() {
+        try {
+          return JSON.parse(localStorage.getItem(storage)) || [];
+        } catch {
+          return [];
+        }
+      }
+      const old = read();
+      const likes = new Map(
+        (Array.isArray(old) ? old : [])
+          .filter((c) => typeof c === "string" || usable(c))
+          .map((c) => (typeof c === "string" ? [c, null] : [c.id, c])),
+      );
+      function save() {
+        try {
+          localStorage.setItem(
+            storage,
+            JSON.stringify([...likes].map(([id, c]) => c || id)),
+          );
+        } catch {
+          $("#warning").hidden = false;
+        }
+      }
+      const feed = [],
+        seen = new Set(),
+        broken = new Set();
+      let saved = false,
+        visible = [],
+        index = 0,
+        loading = false,
+        failed = false,
+        positions = [0, 0];
+      function ingest(items) {
+        const fresh = [];
+        let restored = false;
+        for (const c of items) {
+          if (!usable(c) || seen.has(c.id)) continue;
+          if (likes.get(c.id) === null) {
+            likes.set(c.id, c);
+            restored = true;
+          }
+          seen.add(c.id);
+          feed.push(c);
+          fresh.push(c);
+        }
+        if (restored) save();
+        return fresh;
+      }
+      function layout() {
+        const style = getComputedStyle(grid);
+        const n = Number(style.getPropertyValue("--columns")),
+          gap = parseFloat(style.getPropertyValue("--gap"));
+        const width = (grid.clientWidth - gap * (n - 1)) / n;
+        const heights = Array(n).fill(0);
+        const cards = grid.children;
+        for (let i = 0; i < cards.length; i++) {
+          const c = visible[i],
+            col = heights.indexOf(Math.min(...heights));
+          const ratio = Math.max(0.63, Math.min(1.65, c.height / c.width || 1));
+          const h = width * ratio;
+          Object.assign(cards[i].style, {
+            width: width + "px",
+            height: h + "px",
+            top: heights[col] + "px",
+            left: col * (width + gap) + "px",
+          });
+          heights[col] += gap + h;
+        }
+        grid.style.height = Math.max(0, Math.max(...heights) - gap) + "px";
+      }
+      function label(button, c) {
+        const checked = likes.has(c.id);
+        button.setAttribute("aria-pressed", checked);
+        button.title = checked ? "Убрать из любимых" : "В любимые";
+        button.setAttribute("aria-label", button.title);
+      }
+      function update() {
+        const count = [...likes.values()].filter(Boolean).length;
+        $("#count").textContent = count;
+        $("#count").classList.toggle("full", count > 0);
+        $("#empty").hidden = !saved || visible.length > 0;
+        $("#more").hidden = saved;
+        $("#retry").hidden = !failed;
+        $("#status").textContent = failed
+          ? "Не удалось загрузить фотографии"
+          : loading
+            ? "Загружаем котиков…"
+            : "";
+        $("#mix").disabled = visible.length < 2;
+      }
+      function toggle(c) {
+        if (likes.has(c.id)) likes.delete(c.id);
+        else likes.set(c.id, c);
+        save();
+        if (saved) {
+          render();
+          if (dialog.open) {
+            if (!visible.length) dialog.close();
+            else show(Math.min(index, visible.length - 1));
           }
         } else {
-          favorites.set(cat.id, { id: cat.id, url: cat.url });
-          btn.classList.add('liked');
-          btn.title = 'Убрать из любимых';
+          label(grid.children[visible.indexOf(c)].querySelector(".heart"), c);
+          if (dialog.open) label($(".save"), c);
+          update();
         }
-        btn.setAttribute('aria-label', btn.title);
-        saveFavs();
-      });
-
-      card.appendChild(img);
-      card.appendChild(overlay);
-      card.appendChild(btn);
-      gridEl.appendChild(card);
-    });
-  }
-
-  function checkEmpty() {
-    if (activeTab === 'fav' && gridEl.children.length === 0) {
-      emptyEl.style.display = 'block';
-    }
-  }
-
-  const observer = new IntersectionObserver(
-    ([entry]) => {
-      if (entry.isIntersecting && activeTab === 'all') fetchMore();
-    },
-    { threshold: 0.1 }
-  );
-  observer.observe(sentinelEl);
-
-  fetchMore();
-</script>
-</body>
+      }
+      function append(items) {
+        const frag = document.createDocumentFragment();
+        for (const c of items) {
+          if (broken.has(c.id) && !saved) continue;
+          visible.push(c);
+          const card = document.createElement("div");
+          card.className = "card";
+          card.innerHTML =
+            '<button class="photo"><img alt="Котик"></button><button class="heart"><svg aria-hidden="true"><use href="#love"/></svg></button>';
+          const img = card.querySelector("img"),
+            heart = card.querySelector(".heart");
+          img.loading = visible.length <= 10 ? "eager" : "lazy";
+          img.decoding = visible.length <= 10 ? "auto" : "async";
+          img.onerror = () => {
+            if (!card.isConnected) return;
+            if (saved) {
+              img.alt = "Фото недоступно";
+              return;
+            }
+            broken.add(c.id);
+            const pos = visible.indexOf(c);
+            if (pos < 0) return;
+            if (dialog.open && pos === index) dialog.close();
+            if (pos < index) index--;
+            visible.splice(pos, 1);
+            card.remove();
+            layout();
+            update();
+            if (!visible.length && !loading) {failed=true;update();}
+          };
+          img.src = c.url;
+          card.firstChild.setAttribute(
+            "aria-label",
+            "Открыть фото " + visible.length,
+          );
+          card.firstChild.onclick = () => show(visible.indexOf(c));
+          label(heart, c);
+          heart.onclick = () => toggle(c);
+          frag.append(card);
+        }
+        grid.append(frag);
+        layout();
+        update();
+      }
+      function render() {
+        visible = [];
+        grid.replaceChildren();
+        append(saved ? [...likes.values()].filter(Boolean).reverse() : feed);
+      }
+      function tab(next) {
+        positions[Number(saved)] = window.scrollY;
+        saved = next;
+        $("#all").setAttribute("aria-pressed", !saved);
+        $("#fav").setAttribute("aria-pressed", saved);
+        render();
+        window.scrollTo(0, positions[Number(saved)]);
+      }
+      function show(i) {
+        if (!visible.length) return;
+        index = (i + visible.length) % visible.length;
+        const c = visible[index];
+        large.src = c.url;
+        label($(".save"), c);
+        $("#position").textContent = index + 1 + " / " + visible.length;
+        $("#prev").disabled = $("#next").disabled = visible.length < 2;
+        if (!dialog.open) dialog.showModal();
+      }
+      $("#prev").onclick = () => show(index - 1);
+      $("#next").onclick = () => show(index + 1);
+      $(".close").onclick = () => dialog.close();
+      $(".save").onclick = () => toggle(visible[index]);
+      dialog.onclick = (e) => {
+        if (e.target === dialog) dialog.close();
+      };
+      dialog.onkeydown = (e) => {
+        if (e.key === "ArrowRight") show(index + 1);
+        if (e.key === "ArrowLeft") show(index - 1);
+      };
+      $("#all").onclick = $("#empty button").onclick = () => tab(false);
+      $("#fav").onclick = () => tab(true);
+      $("#mix").onclick = () => {
+        const order = [...visible];
+        for (let i = order.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * i);
+          [order[i], order[j]] = [order[j], order[i]];
+        }
+        if (!saved) feed.splice(0, feed.length, ...order);
+        grid.replaceChildren();
+        visible = [];
+        append(order);
+        window.scrollTo(0, 0);
+      };
+      $("#scale").onclick = () => {
+        const anchor = [...grid.children].find(
+          (el) => el.getBoundingClientRect().bottom > $("header").offsetHeight,
+        );
+        const big = grid.classList.toggle("large");
+        $("#scale").setAttribute("aria-pressed", big);
+        $("#scale").title = big
+          ? "Уменьшить фотографии"
+          : "Увеличить фотографии";
+        $("#scale svg").innerHTML = big
+          ? '<path d="M3 3h4v4H3zM10 3h4v4h-4zM17 3h4v4h-4zM3 10h4v4H3zM10 10h4v4h-4zM17 10h4v4h-4zM3 17h4v4H3zM10 17h4v4h-4zM17 17h4v4h-4z"/>'
+          : '<path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/>';
+        layout();
+        if (anchor && scrollY > 0) window.scrollTo(0, anchor.offsetTop);
+      };
+      async function fetchMore() {
+        if (loading || saved) return;
+        loading = true;
+        failed = false;
+        update();
+        try {
+          const res = await fetch(
+            "https://api.thecatapi.com/v1/images/search?limit=10&mime_types=jpg,png&page=" +
+              Math.floor(seen.size / 10),
+            { signal: AbortSignal.timeout(15000) },
+          );
+          if (!res.ok) throw Error();
+          const fresh = ingest(await res.json());
+          if (!fresh.length) throw Error();
+          if (!saved) append(fresh);
+        } catch {
+          failed = true;
+        } finally {
+          loading = false;
+          update();
+        }
+      }
+      $("#retry").onclick = fetchMore;
+      window.addEventListener("resize", layout);
+      ingest(starters);
+      render();
+      new IntersectionObserver(
+        ([entry]) => {
+          if (entry.isIntersecting && !failed) fetchMore();
+        },
+        { rootMargin: "450px" },
+      ).observe($("#more"));
+    </script>
+  </body>
 </html>
