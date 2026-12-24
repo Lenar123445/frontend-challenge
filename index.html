@@ -166,6 +166,7 @@
     <div class="spinner"></div>
     Загружаем котиков…
   </div>
+  <button hidden id="retry" type="button">Не удалось загрузить фотографии. Повторить</button>
   <div id="sentinel"></div>
 </main>
 
@@ -174,16 +175,26 @@
   const STORAGE_KEY = 'cat_favorites';
 
   let allCats   = [];
-  let favIds    = new Set(loadFavs());
+  const favorites = new Map(loadFavs().map(item =>
+    typeof item === 'string' ? [item, null] : [item.id, item]
+  ));
   let activeTab = 'all';
   let loading   = false;
 
   function loadFavs() {
-    try { return JSON.parse(localStorage.getItem(STORAGE_KEY)) || []; }
+    try {
+      const items = JSON.parse(localStorage.getItem(STORAGE_KEY));
+      return Array.isArray(items) ? items.filter(v => typeof v === 'string' || (v?.id && v.url)) : [];
+    }
     catch { return []; }
   }
   function saveFavs() {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify([...favIds]));
+    try {
+      const data = [...favorites].map(([id, cat]) => cat || id);
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+    } catch (error) {
+      console.warn('Не удалось сохранить избранное', error);
+    }
   }
 
   const gridEl     = document.getElementById('grid');
@@ -212,18 +223,30 @@
     });
   });
 
+  const retry = document.getElementById('retry');
+  retry.addEventListener('click', fetchMore);
+  let failed = false;
+
   async function fetchMore() {
     if (loading) return;
     loading = true;
+    failed = false;
+    retry.hidden = true;
     loaderEl.classList.add('visible');
     try {
       const res  = await fetch(`${API}?limit=20&mime_types=jpg,png`);
+      if (!res.ok) throw new Error('HTTP ' + res.status);
       const data = await res.json();
+      for (const cat of data) {
+        if (favorites.get(cat.id) === null) favorites.set(cat.id, { id: cat.id, url: cat.url });
+      }
       const existingIds = new Set(allCats.map(c => c.id));
       const fresh = data.filter(c => !existingIds.has(c.id));
       allCats.push(...fresh);
       if (activeTab === 'all') appendCards(fresh);
     } catch(e) {
+      failed = true;
+      retry.hidden = activeTab !== 'all';
       console.error('Ошибка загрузки:', e);
     }
     loading = false;
@@ -231,6 +254,7 @@
   }
 
   function render() {
+    retry.hidden = !failed || activeTab !== 'all';
     gridEl.innerHTML = '';
     if (activeTab === 'all') {
       emptyEl.style.display = 'none';
@@ -240,7 +264,7 @@
     } else {
       sentinelEl.style.display = 'none';
       loaderEl.style.display = 'none';
-      const favCats = allCats.filter(c => favIds.has(c.id));
+      const favCats = [...favorites.values()].filter(Boolean);
       emptyEl.style.display = favCats.length === 0 ? 'block' : 'none';
       if (favCats.length > 0) appendCards(favCats);
     }
@@ -261,13 +285,14 @@
       overlay.className = 'card-overlay';
 
       const btn = document.createElement('button');
-      btn.className = 'heart' + (favIds.has(cat.id) ? ' liked' : '');
-      btn.title     = favIds.has(cat.id) ? 'Убрать из любимых' : 'В любимые';
+      btn.className = 'heart' + (favorites.has(cat.id) ? ' liked' : '');
+      btn.title     = favorites.has(cat.id) ? 'Убрать из любимых' : 'В любимые';
+      btn.setAttribute('aria-label', btn.title);
       btn.innerHTML = SVG_OUTLINE + SVG_FILL;
 
       btn.addEventListener('click', () => {
-        if (favIds.has(cat.id)) {
-          favIds.delete(cat.id);
+        if (favorites.has(cat.id)) {
+          favorites.delete(cat.id);
           btn.classList.remove('liked');
           btn.title = 'В любимые';
           if (activeTab === 'fav') {
@@ -276,10 +301,11 @@
             setTimeout(() => { card.remove(); checkEmpty(); }, 300);
           }
         } else {
-          favIds.add(cat.id);
+          favorites.set(cat.id, { id: cat.id, url: cat.url });
           btn.classList.add('liked');
           btn.title = 'Убрать из любимых';
         }
+        btn.setAttribute('aria-label', btn.title);
         saveFavs();
       });
 
